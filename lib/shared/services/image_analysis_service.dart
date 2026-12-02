@@ -7,7 +7,9 @@ import 'package:expiryclock/shared/ai/clients/openai.dart';
 import 'package:expiryclock/shared/ai/clients/openrouter.dart';
 import 'package:expiryclock/shared/ai/clients/google.dart';
 import 'package:expiryclock/shared/models/image_analysis_result.dart';
-import 'prompt_loader_service.dart';
+import 'package:expiryclock/shared/services/prompt_loader_service.dart';
+import 'package:expiryclock/shared/ai/chatgpt/chatgpt_auth.dart';
+import 'package:expiryclock/shared/ai/chatgpt/chatgpt_client.dart';
 
 final logger = Logger();
 
@@ -35,6 +37,16 @@ class ImageAnalysisService {
 
   Future<String?> _callLlmApiWithImage(String imagePath) async {
     String? result;
+
+    // 구독 사용을 선택한 경우 실패해도 다른 과금 경로로 전환하지 않습니다.
+    await ChatGptAuth.instance.initialize();
+    if (ChatGptAuth.instance.isEnabled) {
+      await PromptLoaderService().initialize();
+      return ChatGptClient.instance.requestCompletionWithImage(
+        prompt: PromptLoaderService().imageAnalysisPrompt,
+        imagePath: imagePath,
+      );
+    }
 
     // 우선순위: OpenRouter -> Gemini -> OpenAI
     if (OpenRouter.instance.hasApiKey()) {

@@ -1,6 +1,6 @@
 // external
 import 'package:expiryclock/core/models/expiry_item_factory.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:ulid/ulid.dart';
 
 // internal
@@ -9,6 +9,9 @@ import 'package:expiryclock/core/data/item_repository.dart';
 import 'package:expiryclock/core/models/expiry_item.dart';
 import 'package:expiryclock/shared/services/image_storage_service.dart';
 import 'package:expiryclock/shared/services/image_analysis_service.dart';
+import 'package:expiryclock/shared/models/image_analysis_result.dart';
+import 'package:expiryclock/shared/ai/chatgpt/chatgpt_auth.dart';
+import 'package:expiryclock/shared/ai/chatgpt/chatgpt_client.dart';
 
 /// 촬영된 이미지 처리 결과
 class CaptureResult {
@@ -21,15 +24,22 @@ class CaptureResult {
 /// 카메라 촬영 비즈니스 로직을 담당하는 서비스
 class CameraShootService {
   final ItemRepository _repository;
+  final Future<ImageAnalysisResult?> Function(String) _analyzeImage;
 
-  CameraShootService(this._repository);
+  CameraShootService(
+    this._repository, {
+    Future<ImageAnalysisResult?> Function(String)? analyzeImage,
+  }) : _analyzeImage = analyzeImage ?? ImageAnalysisService().analysis;
 
   /// 촬영된 이미지를 처리하고 임시 아이템을 생성합니다.
   ///
   /// [capturedImagePath] 카메라로 촬영한 임시 이미지 경로
   ///
   /// 반환값: [CaptureResult] 생성된 아이템 ID와 저장된 이미지 경로
-  Future<CaptureResult> processCapture(String capturedImagePath) async {
+  Future<CaptureResult> processCapture(
+    String capturedImagePath, {
+    void Function(String message)? onAnalysisError,
+  }) async {
     // 사진 촬영 즉시 해당 아이템 고유 아이디 생성
     final itemId = Ulid().toString();
     final now = DateTime.now();
@@ -51,7 +61,12 @@ class CameraShootService {
     await _repository.upsert(tempItem);
 
     // 백그라운드에서 LLM API 호출 및 업데이트 (비동기, 결과 대기 안 함)
-    analyzeAndUpdateItem(itemId, savedImagePath, now);
+    analyzeAndUpdateItem(
+      itemId,
+      savedImagePath,
+      now,
+      onAnalysisError: onAnalysisError,
+    );
 
     return CaptureResult(itemId: itemId, imagePath: savedImagePath);
   }
@@ -60,11 +75,13 @@ class CameraShootService {
   Future<void> analyzeAndUpdateItem(
     String itemId,
     String imagePath,
-    DateTime registeredAt,
-  ) async {
+    DateTime registeredAt, {
+    void Function(String message)? onAnalysisError,
+  }) async {
+    String? failureMessage;
     try {
       // 이미지 분석
-      final analysisResult = await ImageAnalysisService().analysis(imagePath);
+      final analysisResult = await _analyzeImage(imagePath);
 
       // 분석 결과에서 정보 추출
       String itemName = AnalysisDefaults.defaultItemName;
@@ -134,9 +151,59 @@ class CameraShootService {
         await _repository.upsert(updatedItem);
         debugPrint('아이템 분석 완료: $itemName ($itemCategory)');
       }
-    } catch (e) {
-      debugPrint('이미지 분석 실패: $e');
-      // 분석 실패 시에도 기본값으로 아이템은 유지됨
+    } on ChatGptException catch (error) {
+      failureMessage = error.message;
+    } on ChatGptAuthException catch (error) {
+      failureMessage = error.message;
+    } catch (_) {
+      failureMessage = '사진 분석에 실패했어요. 저장된 항목을 직접 수정할 수 있어요.';
+    }
+    if (failureMessage != null) {
+      await _markAnalysisFailed(itemId, imagePath, registeredAt);
+      onAnalysisError?.call(failureMessage);
+      debugPrint('사진 분석 실패: 수동 입력 가능');
+    }
+  }
+
+  Future<void> _markAnalysisFailed(
+    String itemId,
+    String imagePath,
+    DateTime registeredAt,
+  ) async {
+    try {
+      final current = _repository.getById(itemId);
+      if (current == null) return;
+      final temporary = ExpiryItemFactory.createTemporary(
+        id: itemId,
+        imagePath: imagePath,
+        now: registeredAt,
+      );
+      // 분석을 기다리는 동안 사용자가 수정하거나 삭제한 항목은 건드리지 않습니다.
+      if (current.name != temporary.name ||
+          current.category != temporary.category ||
+          current.expiryDateMillis != temporary.expiryDateMillis ||
+          current.registeredAtMillis != temporary.registeredAtMillis ||
+          current.notifyBeforeDays != temporary.notifyBeforeDays ||
+          current.memo != temporary.memo ||
+          current.quantity != temporary.quantity ||
+          !listEquals(current.images, temporary.images)) {
+        return;
+      }
+      await _repository.upsert(
+        ExpiryItem(
+          id: current.id,
+          images: current.images,
+          name: AnalysisDefaults.defaultItemName,
+          category: current.category,
+          expiryDateMillis: current.expiryDateMillis,
+          registeredAtMillis: current.registeredAtMillis,
+          notifyBeforeDays: current.notifyBeforeDays,
+          memo: current.memo,
+          quantity: current.quantity,
+        ),
+      );
+    } catch (_) {
+      debugPrint('분석 실패 상태를 저장하지 못했습니다.');
     }
   }
 }

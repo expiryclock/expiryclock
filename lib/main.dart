@@ -13,6 +13,7 @@ import 'core/data/hive_item_repository.dart';
 import 'shared/ai/clients/openai.dart';
 import 'shared/ai/clients/openrouter.dart';
 import 'shared/ai/clients/google.dart';
+import 'package:expiryclock/shared/ai/chatgpt/chatgpt_auth.dart';
 import 'shared/services/prompt_loader_service.dart';
 import 'screens/settings/services/notification_service.dart';
 
@@ -58,6 +59,9 @@ Future<void> main() async {
     OpenAI.initialize(),
     OpenRouter.initialize(),
     Gemini.initialize(),
+    ChatGptAuth.instance.initialize().catchError((Object _) {
+      debugPrint('ChatGPT 연결 정보 초기화 실패: 설정에서 다시 확인해주세요.');
+    }),
   ]);
 
   runApp(

@@ -144,3 +144,49 @@ flutter build apk --release
 ```
 
 - .apk 파일 형식으로 만드는 모드
+
+## Android ChatGPT 연결 시제품
+
+설정 → **ChatGPT 연결** → **Continue with ChatGPT**에서 로그인하고
+ChatGPT 구독 사용 권한을 허용합니다. 브라우저에 완료 안내가 뜨면
+**앱으로 돌아가기**를 누릅니다. 계정에 제공되는 모델 목록에서 사진 분석 모델을
+확인한 뒤 촬영하면 기존 제품명·카테고리·만료일 추출에 사용됩니다.
+
+- Android 우선 시제품이며, 현재 한 계정의 연결/재연결을 지원합니다.
+- 사진 분석에 ChatGPT 사용을 켜면 기존 ChatGPT 한도를 사용합니다.
+  사용량은 연결 화면의 **ChatGPT 사용량 관리**에서 확인할 수 있습니다.
+- 이 옵션이 켜진 상태의 인증·한도 오류는 다른 공급자 API 키로 자동 전환하지
+  않습니다. 옵션을 직접 끄거나 연결 해제하면 기존 API 키 우선순위가 적용됩니다.
+- 실패한 사진은 수동 입력할 수 있도록 보존합니다.
+- 브라우저 로그인 중 앱을 종료하면 다시 연결해야 합니다. 브라우저 응답과
+  앱 복귀는 각각 최대 3분 기다리며 앱에서 취소할 수도 있습니다.
+- Android에서는 앱이 다시 화면에 표시된 뒤 토큰 교환을 시작합니다.
+  브라우저가 열린 동안 앱 통신이 제한되는 기기에서도 연결을 완료하기 위한 처리입니다.
+- 토큰은 기존 보안 저장소에 저장하고 갱신합니다. 연결 해제 시 서버의 세션 폐기를
+  시도합니다. 네트워크 문제로 원격 해제를 확인하지 못하면 화면에 안내합니다.
+
+### 개발 및 검증
+
+공개 Sign in with ChatGPT의 동적 클라이언트 등록을 사용합니다.
+별도 API 키나 공용 client secret은 필요하지 않습니다.
+기기별 host ID, PKCE, state/nonce 및 서명 검증을 적용하며,
+브라우저 콜백은 기기의 127.0.0.1 임시 포트에서 받습니다.
+expiryclock://oauth/complete 링크는 앱 복귀만 담당하고 토큰을 전달하지 않습니다.
+
+사진은 공개 Responses API로 직접 전송됩니다. 모델은 계정의 모델 목록에서
+조회하며 스트리밍의 완료 이벤트를 확인한 결과만 저장합니다.
+
+- [OAuth 등록·로그인](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+- [지원 범위](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+- [이용 가능 대상](https://developers.openai.com/siwc/token-sharing-open-source)
+
+공개 소스·로컬 개인용 앱 경로를 검증하는 시제품입니다. 유료 서비스 또는
+원격 호스팅 형태로 제공하려면 OpenAI의 별도 연동 신청 조건을 확인해야 합니다.
+Android 실기기에서 로그인, 모델 목록 조회, 앱 재실행 후 연결 유지를 확인했습니다.
+iOS 로그인과 실제 사진을 보낸 분석 요청은 아직 검증하지 않았습니다.
+
+기능 테스트:
+
+```sh
+flutter test test/chatgpt_auth_test.dart test/chatgpt_client_test.dart test/chatgpt_connection_test.dart test/camera_shoot_service_test.dart
+```

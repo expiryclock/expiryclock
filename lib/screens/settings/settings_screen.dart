@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:expiryclock/core/data/start_screen_settings_repository.dart';
 import 'package:expiryclock/core/data/item_repository.dart';
 import 'package:expiryclock/screens/settings/widgets/api_key_dialog.dart';
+import 'package:expiryclock/screens/settings/widgets/chatgpt_connection_tile.dart';
 import 'package:expiryclock/screens/settings/widgets/start_screen_dialog.dart';
 import 'package:expiryclock/screens/settings/widgets/settings_tiles.dart';
 import 'package:expiryclock/screens/settings/notification_settings_screen.dart';
@@ -201,9 +202,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       setState(() {});
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('시작 화면이 변경되었습니다. 앱을 재시작하면 적용됩니다.'),
-          ),
+          const SnackBar(content: Text('시작 화면이 변경되었습니다. 앱을 재시작하면 적용됩니다.')),
         );
       }
     }
@@ -237,6 +236,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               );
             },
           ),
+          const Divider(),
+          const ChatGptConnectionTile(),
           const Divider(),
           ApiKeyTile(
             onTap: () {

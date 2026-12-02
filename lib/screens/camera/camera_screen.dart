@@ -1,6 +1,7 @@
 // external
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:camera/camera.dart';
 
@@ -171,7 +172,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final repository = ref.read(itemRepositoryProvider);
     final result = await CameraShootService(
       repository,
-    ).processCapture(file.path);
+    ).processCapture(file.path, onAnalysisError: _showAnalysisError);
 
     if (!mounted) return;
     // 마지막 촬영 이미지 정보 즉시 업데이트 (UI에 바로 반영)
@@ -181,6 +182,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         itemId: result.itemId,
       );
     });
+  }
+
+  void _showAnalysisError(String message) {
+    if (!mounted) return;
+    final isUsageLimit = message.contains('사용 한도');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 8),
+        action: SnackBarAction(
+          label: isUsageLimit ? '사용량 관리' : '설정',
+          onPressed: () async {
+            if (isUsageLimit) {
+              try {
+                await launchUrl(
+                  Uri.parse('https://chatgpt.com/settings/usage'),
+                  mode: LaunchMode.externalApplication,
+                );
+              } catch (_) {
+                if (mounted) Navigator.of(context).pushNamed('/settings');
+              }
+            } else {
+              Navigator.of(context).pushNamed('/settings');
+            }
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _pickFromGallery() async {
