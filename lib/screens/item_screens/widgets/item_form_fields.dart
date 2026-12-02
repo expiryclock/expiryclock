@@ -86,7 +86,10 @@ class ItemNotificationAndQuantityField extends StatelessWidget {
                 value: notifyBefore,
                 items: const [0, 1, 2, 3, 5, 7]
                     .map(
-                      (d) => DropdownMenuItem(value: d, child: Text('$d일 전')),
+                      (d) => DropdownMenuItem(
+                        value: d,
+                        child: Text(d == 0 ? '당일' : '$d일 전'),
+                      ),
                     )
                     .toList(),
                 onChanged: onNotifyBeforeChanged,

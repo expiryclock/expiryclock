@@ -55,7 +55,7 @@ class NotificationService {
   }
 
   /// 만료기한 알림 스케줄링
-  /// [daysBefore]: 만료기한 며칠 전에 알림을 받을지
+  /// [daysBefore]: 만료기한 며칠 전에 알림을 받을지 (0은 만료 당일)
   /// [expiry]: 만료기한 날짜
   /// [title]: 아이템 이름
   /// [notificationHour]: 알림을 받을 시간 (0-23)
@@ -75,8 +75,8 @@ class NotificationService {
     final notificationId = title.hashCode;
     await _notifications.cancel(notificationId);
 
-    // daysBefore가 0이면 알림 설정 안 함
-    if (daysBefore <= 0) return;
+    // 0일 전은 만료 당일 알림이며, 음수만 예약하지 않습니다.
+    if (daysBefore < 0) return;
 
     // 알림 시간 계산: 만료기한 - daysBefore일, 설정된 시간
     final notificationDate = DateTime(

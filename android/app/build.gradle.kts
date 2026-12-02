@@ -1,8 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
 
 android {
@@ -36,9 +44,12 @@ android {
         getByName("debug") {
         }
 
-        // 릴리즈도 일단 debug 키로 서명해서 설치 가능하게 하기
+        // 릴리즈는 별도 보관한 고정 키를 사용합니다. 키 설정은 Git에서 제외됩니다.
         create("release") {
-            initWith(getByName("debug"))
+            keyAlias = keystoreProperties.getProperty("keyAlias")
+            keyPassword = keystoreProperties.getProperty("keyPassword")
+            storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
+            storePassword = keystoreProperties.getProperty("storePassword")
         }
     }
 
@@ -52,6 +63,7 @@ android {
     
         release {
             signingConfig = signingConfigs.getByName("release")
+            proguardFiles("proguard-rules.pro")
 
             resValue("string", "app_name", "만료시계")
         }
