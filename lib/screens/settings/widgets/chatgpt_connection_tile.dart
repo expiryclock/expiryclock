@@ -206,8 +206,8 @@ class _ChatGptConnectionDialogState extends State<ChatGptConnectionDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
-                '내 ChatGPT 구독으로 제품 사진을 분석해요. '
-                '사진은 OpenAI로 전송되며, 기존 ChatGPT 사용 한도를 함께 사용합니다.',
+                '내 ChatGPT 구독으로 AI 기능을 사용할 수 있어요. '
+                '연결된 ChatGPT 사용 한도를 함께 사용합니다.',
               ),
               const SizedBox(height: 16),
               if (!widget.isAndroid)
@@ -223,12 +223,10 @@ class _ChatGptConnectionDialogState extends State<ChatGptConnectionDialog> {
                   else ...[
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('사진 분석에 ChatGPT 사용'),
-                      subtitle: Text(
-                        _auth.isEnabled
-                            ? 'ChatGPT 구독 사용 중'
-                            : '꺼져 있으면 등록된 API 키를 사용해요',
-                      ),
+                      title: const Text('ChatGPT 사용'),
+                      subtitle: _auth.isEnabled
+                          ? null
+                          : const Text('꺼져 있으면 등록된 API 키를 사용해요'),
                       value: _auth.isEnabled,
                       onChanged: _busy
                           ? null
@@ -244,9 +242,8 @@ class _ChatGptConnectionDialogState extends State<ChatGptConnectionDialog> {
                         key: ValueKey(selectedModel),
                         initialValue: selectedModel,
                         isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: '사진 분석 모델',
-                        ),
+                        menuMaxHeight: kMinInteractiveDimension * 5 + 16,
+                        decoration: const InputDecoration(labelText: '모델 선택'),
                         hint: const Text('모델을 선택해주세요'),
                         items: _models
                             .map(
