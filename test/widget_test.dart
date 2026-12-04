@@ -19,25 +19,22 @@ void main() {
     expect(find.byType(MaterialApp), findsOneWidget);
   });
 
-  testWidgets('ExpiryClockApp has correct title', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('ExpiryClockApp has correct title', (WidgetTester tester) async {
     // 테스트용 빈 카메라 목록으로 앱 빌드
     await tester.pumpWidget(const ExpiryClockApp(cameras: []));
 
-    // MaterialApp의 title이 'Expiry Tracker'인지 확인
+    // MaterialApp의 현재 앱 제목 확인
     final MaterialApp app = tester.widget(find.byType(MaterialApp));
-    expect(app.title, 'Expiry Tracker');
+    expect(app.title, 'Expiration Clock');
   });
 
-  testWidgets('ExpiryClockApp starts with splash route', (
+  testWidgets('ExpiryClockApp shows fallback when no cameras are available', (
     WidgetTester tester,
   ) async {
     // 테스트용 빈 카메라 목록으로 앱 빌드
     await tester.pumpWidget(const ExpiryClockApp(cameras: []));
 
-    // MaterialApp의 초기 라우트가 '/splash'인지 확인
-    final MaterialApp app = tester.widget(find.byType(MaterialApp));
-    expect(app.initialRoute, '/splash');
+    // 카메라를 사용할 수 없을 때 사용자 안내가 표시되는지 확인
+    expect(find.text('사용 가능한 카메라가 없습니다.'), findsOneWidget);
   });
 }

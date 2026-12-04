@@ -190,3 +190,9 @@ iOS 로그인과 실제 사진을 보낸 분석 요청은 아직 검증하지 �
 ```sh
 flutter test test/chatgpt_auth_test.dart test/chatgpt_client_test.dart test/chatgpt_connection_test.dart test/camera_shoot_service_test.dart
 ```
+
+## GitHub APK 배포
+
+GitHub Actions의 **Release APK → Run workflow**에서 앱 버전과 Android 빌드 번호를 입력하면 서명된 APK를 GitHub Release에 게시합니다.
+
+서명 Secret 설정과 실행 방법은 [Android APK 릴리스 가이드](docs/release.md)를 참고하세요.

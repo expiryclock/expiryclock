@@ -1,0 +1,248 @@
+name: Release APK
+run-name: Release v${{ inputs.version }} (Android ${{ inputs.build_number }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "앱 버전 (예: 1.0.1)"
+        required: true
+        type: string
+      build_number:
+        description: "Android 빌드 번호: 기존 설치보다 큰 정수 (예: 2)"
+        required: true
+        type: string
+      commit:
+        description: "대상 커밋 전체 SHA (비우면 실행 시점 main)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: expiryclock-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+
+    steps:
+      - name: Checkout release tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          path: release-tooling
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Test release tooling
+        working-directory: release-tooling
+        run: node --test scripts/prepare-release.test.mjs
+
+      - name: Resolve release source and version
+        id: target
+        working-directory: release-tooling
+        run: node scripts/prepare-release.mjs
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_BUILD_NUMBER: ${{ inputs.build_number }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+
+      - name: Use validated release inputs
+        working-directory: release-tooling
+        env:
+          VERSION: ${{ steps.target.outputs.version }}
+          BUILD_NUMBER: ${{ steps.target.outputs.build_number }}
+        run: |
+          printf 'RELEASE_VERSION=%s\nRELEASE_BUILD_NUMBER=%s\n' "$VERSION" "$BUILD_NUMBER" >> "$GITHUB_ENV"
+
+      - name: Check for an existing release
+        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          RELEASE_SHA: ${{ steps.target.outputs.sha }}
+        with:
+          script: |
+            const releases = await github.paginate(github.rest.repos.listReleases, { ...context.repo, per_page: 100 });
+            const release = releases.find(r => r.tag_name === process.env.RELEASE_TAG);
+            const publishedBuildNumbers = releases.filter(r => !r.draft).map(r => Number(/^Android versionCode: (\d+)$/m.exec(r.body ?? '')?.[1] ?? 0));
+            if (Number(process.env.RELEASE_BUILD_NUMBER) <= Math.max(0, ...publishedBuildNumbers)) {
+              throw new Error('이전에 공개한 릴리스보다 큰 Android 빌드 번호를 입력하세요.');
+            }
+            if (release && !release.draft) {
+              throw new Error('이미 공개한 버전입니다. 새 버전과 빌드 번호를 입력하세요.');
+            }
+            if (release && (!release.body?.includes('Source commit: ' + process.env.RELEASE_SHA) ||
+                !release.body?.includes('Android versionCode: ' + process.env.RELEASE_BUILD_NUMBER + '\n'))) {
+              throw new Error('기존 초안의 소스 또는 빌드 번호가 다릅니다. 같은 입력으로 재실행하세요.');
+            }
+
+      - name: Checkout exact app commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          path: app
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.1'
+          channel: stable
+          cache: true
+
+      - name: Install locked dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Run Flutter tests
+        run: flutter test
+
+      - name: Restore Android signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+
+          names = ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"]
+          missing = [name for name in names if not os.environ.get(name)]
+          if missing:
+              raise SystemExit("GitHub Actions secrets 누락: " + ", ".join(missing))
+          os.umask(0o077)
+          key = Path(os.environ["RUNNER_TEMP"]) / "expiryclock-release.jks"
+          key.write_bytes(base64.b64decode(os.environ["ANDROID_KEYSTORE_BASE64"], validate=True))
+          values = {
+              "storeFile": str(key),
+              "storePassword": os.environ["ANDROID_KEYSTORE_PASSWORD"],
+              "keyAlias": os.environ["ANDROID_KEY_ALIAS"],
+              "keyPassword": os.environ["ANDROID_KEY_PASSWORD"],
+          }
+          def escaped(value):
+              encoded = value.encode("utf-16-be")
+              return "".join("\\u" + encoded[i:i + 2].hex() for i in range(0, len(encoded), 2))
+          Path("android/key.properties").write_text(
+              "".join(name + "=" + escaped(value) + "\n" for name, value in values.items()), encoding="ascii"
+          )
+          PY
+
+      - name: Build signed release APK
+        run: flutter build apk --release --build-name "$RELEASE_VERSION" --build-number "$RELEASE_BUILD_NUMBER"
+
+      - name: Verify and package APK
+        run: |
+          set -euo pipefail
+          apk="build/app/outputs/flutter-apk/app-release.apk"
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$build_tools/apksigner" verify --verbose "$apk"
+          badging="$("$build_tools/aapt" dump badging "$apk")"
+          expected="package: name='com.expiryclock.appr' versionCode='$RELEASE_BUILD_NUMBER' versionName='$RELEASE_VERSION'"
+          if [[ "$badging" != *"$expected"* ]] || [[ "$badging" == *"application-debuggable"* ]]; then
+            echo "::error::APK 패키지, 버전 또는 release 설정이 올바르지 않습니다."
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$apk" "dist/expiryclock-$RELEASE_VERSION.apk"
+          cd dist
+          sha256sum "expiryclock-$RELEASE_VERSION.apk" > SHA256SUMS.txt
+
+      - name: Keep verified build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: expiryclock-${{ steps.target.outputs.tag }}-android
+          path: app/dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Tag the verified source
+        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          RELEASE_SHA: ${{ steps.target.outputs.sha }}
+        with:
+          script: |
+            const ref = "tags/" + process.env.RELEASE_TAG;
+            try {
+              await github.rest.git.getRef({ ...context.repo, ref });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.git.createRef({ ...context.repo, ref: "refs/" + ref, sha: process.env.RELEASE_SHA });
+            }
+            const { data: commit } = await github.rest.repos.getCommit({ ...context.repo, ref: "refs/" + ref });
+            if (commit.sha !== process.env.RELEASE_SHA) throw new Error("이미 다른 커밋에 연결된 태그입니다.");
+
+      - name: Upload release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          RELEASE_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          set -euo pipefail
+          printf 'Android 설치 파일: expiryclock-%s.apk\n\nSource commit: %s\nAndroid versionCode: %s\n\nSHA256SUMS.txt로 다운로드한 APK의 무결성을 확인할 수 있습니다.\n' "$RELEASE_VERSION" "$RELEASE_SHA" "$RELEASE_BUILD_NUMBER" > "$RUNNER_TEMP/release-notes.md"
+          if gh release view "$RELEASE_TAG" --json isDraft > "$RUNNER_TEMP/existing-release.json"; then
+            if [[ "$(jq -r '.isDraft' "$RUNNER_TEMP/existing-release.json")" != "true" ]]; then
+              echo "::error::이미 공개된 릴리스는 덮어쓰지 않습니다."
+              exit 1
+            fi
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --target "$RELEASE_SHA" --title "ExpiryClock $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --draft
+          fi
+          gh release upload "$RELEASE_TAG" "dist/expiryclock-$RELEASE_VERSION.apk" dist/SHA256SUMS.txt --clobber
+
+      - name: Publish complete release
+        uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          RELEASE_SHA: ${{ steps.target.outputs.sha }}
+        with:
+          script: |
+            const { data: commit } = await github.rest.repos.getCommit({ ...context.repo, ref: "refs/tags/" + process.env.RELEASE_TAG });
+            if (commit.sha !== process.env.RELEASE_SHA) throw new Error('태그의 소스 커밋이 빌드한 커밋과 다릅니다.');
+            const releases = await github.paginate(github.rest.repos.listReleases, { ...context.repo, per_page: 100 });
+            const release = releases.find(r => r.tag_name === process.env.RELEASE_TAG);
+            if (!release) throw new Error("릴리스 초안을 찾을 수 없습니다.");
+            if (!release.draft) throw new Error('이미 공개된 릴리스입니다.');
+            const assets = await github.paginate(github.rest.repos.listReleaseAssets, { ...context.repo, release_id: release.id, per_page: 100 });
+            const fs = require('node:fs');
+            const crypto = require('node:crypto');
+            for (const name of ['expiryclock-' + process.env.RELEASE_VERSION + '.apk', 'SHA256SUMS.txt']) {
+              const data = fs.readFileSync('app/dist/' + name);
+              const asset = assets.find(a => a.name === name && a.state === 'uploaded' && a.size === data.length);
+              if (!asset) throw new Error('업로드 파일이 없거나 크기가 다릅니다: ' + name);
+              const digest = 'sha256:' + crypto.createHash('sha256').update(data).digest('hex');
+              if (asset.digest !== digest) throw new Error('업로드 파일의 SHA-256이 다릅니다: ' + name);
+            }
+            const { data: published } = await github.rest.repos.updateRelease({
+              ...context.repo, release_id: release.id, draft: false, prerelease: false, make_latest: 'legacy',
+            });
+            await core.summary.addLink('APK 릴리스 다운로드', published.html_url).write();
+
+      - name: Remove signing material
+        if: always()
+        working-directory: ${{ runner.temp }}
+        run: rm -f -- "$RUNNER_TEMP/expiryclock-release.jks" "$GITHUB_WORKSPACE/app/android/key.properties"
