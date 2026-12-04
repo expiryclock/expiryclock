@@ -6,11 +6,14 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:expiryclock/core/models/expiry_item.dart';
 import 'package:expiryclock/shared/services/image_storage_service.dart';
 
-import 'item_repository.dart';
+import 'package:expiryclock/core/data/item_repository.dart';
 
 /// Hive를 사용한 Item 저장소 구현
 class HiveItemRepository implements ItemRepository {
-  HiveItemRepository();
+  HiveItemRepository({Future<void> Function()? onChanged})
+    : _onChanged = onChanged;
+
+  final Future<void> Function()? _onChanged;
 
   static const String _boxName = 'expiry_items_box';
 
@@ -47,6 +50,7 @@ class HiveItemRepository implements ItemRepository {
     // ID를 키로 사용하여 저장
     await _safeBox.put(item.id, item);
     _version.value++;
+    await _notifyChanged();
   }
 
   @override
@@ -59,6 +63,7 @@ class HiveItemRepository implements ItemRepository {
       // DB에서 삭제
       await _safeBox.delete(id);
       _version.value++;
+      await _notifyChanged();
     }
   }
 
@@ -71,6 +76,16 @@ class HiveItemRepository implements ItemRepository {
 
     await _safeBox.clear();
     _version.value++;
+    await _notifyChanged();
+  }
+
+  Future<void> _notifyChanged() async {
+    try {
+      await _onChanged?.call();
+    } catch (error) {
+      // 물품은 이미 저장되었습니다. 알림 실패가 사진 분석 실패로 처리되면 안 됩니다.
+      debugPrint('물품 변경 후 알림 동기화 실패: $error');
+    }
   }
 
   /// 저장소 닫기

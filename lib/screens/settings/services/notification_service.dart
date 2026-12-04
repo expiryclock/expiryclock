@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:expiryclock/core/models/expiry_item.dart';
+import 'package:expiryclock/screens/settings/services/expiry_notification_planner.dart';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest.dart' as tz;
 
@@ -10,15 +13,25 @@ class NotificationService {
 
   // 초기화 유무 판단하기 위함
   static bool _initialized = false;
+  static Future<void> _rescheduleQueue = Future<void>.value();
+
+  @visibleForTesting
+  static void resetForTesting() {
+    _initialized = false;
+    _rescheduleQueue = Future<void>.value();
+  }
 
   /// 알림 서비스 초기화
   static Future<void> initialize() async {
     if (_initialized) return;
 
-    // 타임존 데이터 초기화
-    // TODO: 현재 국내 시간으로 고정되어있는 부분을 추후 동적으로 변경할 것 인지 확인.
     tz.initializeTimeZones();
-    tz.setLocalLocation(tz.getLocation('Asia/Seoul'));
+    try {
+      await _refreshLocalTimezone();
+    } catch (error) {
+      // 조회 실패가 앱 시작을 막지 않게 하고, 예약 전에는 반드시 다시 확인합니다.
+      debugPrint('초기 시간대 조회 실패: $error');
+    }
 
     // Android 설정
     const androidSettings = AndroidInitializationSettings(
@@ -52,6 +65,11 @@ class NotificationService {
         ?.requestNotificationsPermission();
 
     _initialized = true;
+  }
+
+  static Future<void> _refreshLocalTimezone() async {
+    final name = await FlutterTimezone.getLocalTimezone();
+    tz.setLocalLocation(tz.getLocation(name));
   }
 
   /// 만료기한 알림 스케줄링
@@ -152,14 +170,43 @@ class NotificationService {
   /// 모든 아이템의 알림을 재스케줄링
   /// 알림 설정이 변경되었을 때 호출
   static Future<void> rescheduleAll({
-    required List<dynamic> items,
+    required List<ExpiryItem> items,
     required int notificationHour,
     required int notificationMinute,
     required bool isEnabled,
+    bool notifyExpiredItems = false,
+    int expiredReminderIntervalDays = 1,
+  }) {
+    final operation = _rescheduleQueue.then(
+      (_) => _rescheduleAll(
+        items: items,
+        notificationHour: notificationHour,
+        notificationMinute: notificationMinute,
+        isEnabled: isEnabled,
+        notifyExpiredItems: notifyExpiredItems,
+        expiredReminderIntervalDays: expiredReminderIntervalDays,
+      ),
+    );
+    // 실패는 호출자에게 전달하되 다음 동기화를 막지 않습니다.
+    _rescheduleQueue = operation.catchError((Object error) {});
+    return operation;
+  }
+
+  static Future<void> _rescheduleAll({
+    required List<ExpiryItem> items,
+    required int notificationHour,
+    required int notificationMinute,
+    required bool isEnabled,
+    required bool notifyExpiredItems,
+    required int expiredReminderIntervalDays,
   }) async {
     if (!_initialized) {
       await initialize();
     }
+
+    // 여행이나 시스템 설정 변경 뒤에도 새 현지 시각으로 예약합니다.
+    // 조회 실패 시 기존 예약을 잃지 않도록 취소보다 먼저 확인합니다.
+    if (isEnabled) await _refreshLocalTimezone();
 
     // 모든 알림 취소
     await cancelAll();
@@ -169,21 +216,47 @@ class NotificationService {
       return;
     }
 
-    // 각 아이템에 대해 알림 재설정
-    for (final item in items) {
-      // Item 객체에서 필요한 정보 추출
-      // getter를 통해 이미 올바른 타입이 반환되므로 캐스팅 불필요
-      final name = item.name;
-      final expiryDate = item.expiryDate;
-      final notifyBeforeDays = item.notifyBeforeDays;
-
-      // 알림 스케줄링
-      await schedule(
-        notifyBeforeDays,
-        expiryDate,
-        name,
-        notificationHour: notificationHour,
-        notificationMinute: notificationMinute,
+    final planned = ExpiryNotificationPlanner.plan(
+      items: items,
+      now: tz.TZDateTime.now(tz.local),
+      notificationHour: notificationHour,
+      notificationMinute: notificationMinute,
+      notifyExpiredItems: notifyExpiredItems,
+      expiredReminderIntervalDays: expiredReminderIntervalDays,
+    );
+    if (planned.isEmpty) return;
+    final android = _notifications
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    final canScheduleExact = await android?.canScheduleExactNotifications();
+    final scheduleMode = canScheduleExact == false
+        ? AndroidScheduleMode.inexactAllowWhileIdle
+        : AndroidScheduleMode.exactAllowWhileIdle;
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'expiry_tracker_channel',
+        '만료기한 알림',
+        channelDescription: '다가오는 만료기한과 만료된 물품을 알려드립니다',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+      iOS: DarwinNotificationDetails(
+        presentAlert: true,
+        presentBadge: true,
+        presentSound: true,
+      ),
+    );
+    for (final notification in planned) {
+      await _notifications.zonedSchedule(
+        notification.id,
+        notification.title,
+        notification.body,
+        notification.date,
+        details,
+        androidScheduleMode: scheduleMode,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
       );
     }
   }

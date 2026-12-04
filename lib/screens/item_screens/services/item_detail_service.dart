@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 // internal
 import 'package:expiryclock/core/models/expiry_item.dart';
 import 'package:expiryclock/core/data/item_repository.dart';
-import 'package:expiryclock/core/data/notification_settings_repository.dart';
-import 'package:expiryclock/screens/settings/services/notification_service.dart';
 
 /// 아이템 상세 화면의 비즈니스 로직을 담당하는 서비스
 class ItemDetailService {
@@ -13,7 +11,7 @@ class ItemDetailService {
 
   ItemDetailService(this._repository);
 
-  /// 아이템을 저장하고 알림을 스케줄링합니다
+  /// 아이템을 저장합니다. 알림 동기화는 저장소의 변경 훅에서 처리합니다.
   Future<void> saveItem({
     required ExpiryItem? existingItem,
     required String name,
@@ -39,24 +37,6 @@ class ItemDetailService {
     );
 
     await _repository.upsert(updatedItem);
-
-    // 알림 설정 가져오기
-    final notificationSettings = await NotificationSettingsRepository()
-        .getSettings();
-
-    // 알림이 활성화되어 있을 때만 스케줄링
-    if (notificationSettings.isEnabled) {
-      await NotificationService.schedule(
-        notifyBeforeDays,
-        expiryDate,
-        updatedItem.name,
-        notificationHour: notificationSettings.notificationHour,
-        notificationMinute: notificationSettings.notificationMinute,
-      );
-    } else {
-      // 알림이 비활성화되어 있으면 기존 알림 취소
-      await NotificationService.cancel(updatedItem.name);
-    }
   }
 
   /// 아이템 목록 화면으로 이동합니다
