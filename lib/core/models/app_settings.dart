@@ -17,10 +17,20 @@ class NotificationSettings extends HiveObject {
   @HiveField(3)
   bool isEnabled;
 
+  /// 만료 다음 날부터 반복 알림을 받을지 여부
+  @HiveField(4, defaultValue: false)
+  bool notifyExpiredItems;
+
+  /// 만료 후 알림 간격 (일 단위)
+  @HiveField(5, defaultValue: 1)
+  int expiredReminderIntervalDays;
+
   NotificationSettings({
     this.notificationHour = 18,
     this.notificationMinute = 0,
     this.isEnabled = true,
+    this.notifyExpiredItems = false,
+    this.expiredReminderIntervalDays = 1,
   });
 
   /// 알림 시간을 TimeOfDay 형식으로 반환
@@ -35,11 +45,16 @@ class NotificationSettings extends HiveObject {
     int? notificationHour,
     int? notificationMinute,
     bool? isEnabled,
+    bool? notifyExpiredItems,
+    int? expiredReminderIntervalDays,
   }) {
     return NotificationSettings(
       notificationHour: notificationHour ?? this.notificationHour,
       notificationMinute: notificationMinute ?? this.notificationMinute,
       isEnabled: isEnabled ?? this.isEnabled,
+      notifyExpiredItems: notifyExpiredItems ?? this.notifyExpiredItems,
+      expiredReminderIntervalDays:
+          expiredReminderIntervalDays ?? this.expiredReminderIntervalDays,
     );
   }
 }

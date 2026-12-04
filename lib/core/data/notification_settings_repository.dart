@@ -34,12 +34,16 @@ class NotificationSettingsRepository {
     int? notificationHour,
     int? notificationMinute,
     bool? isEnabled,
+    bool? notifyExpiredItems,
+    int? expiredReminderIntervalDays,
   }) async {
     final currentSettings = await getSettings();
     final updatedSettings = currentSettings.copyWith(
       notificationHour: notificationHour,
       notificationMinute: notificationMinute,
       isEnabled: isEnabled,
+      notifyExpiredItems: notifyExpiredItems,
+      expiredReminderIntervalDays: expiredReminderIntervalDays,
     );
     await saveSettings(updatedSettings);
   }

@@ -5,20 +5,32 @@ import 'package:camera/camera.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 // internal
-import 'core/app/hive_initializer.dart';
-import 'core/app/app.dart';
-import 'core/app/camera_permission_denied_app.dart';
-import 'core/data/item_repository.dart';
-import 'core/data/hive_item_repository.dart';
-import 'shared/ai/clients/openai.dart';
-import 'shared/ai/clients/openrouter.dart';
-import 'shared/ai/clients/google.dart';
+import 'package:expiryclock/core/app/hive_initializer.dart';
+import 'package:expiryclock/core/app/app.dart';
+import 'package:expiryclock/core/app/camera_permission_denied_app.dart';
+import 'package:expiryclock/core/data/item_repository.dart';
+import 'package:expiryclock/core/data/hive_item_repository.dart';
+import 'package:expiryclock/shared/ai/clients/openai.dart';
+import 'package:expiryclock/shared/ai/clients/openrouter.dart';
+import 'package:expiryclock/shared/ai/clients/google.dart';
 import 'package:expiryclock/shared/ai/chatgpt/chatgpt_auth.dart';
-import 'shared/services/prompt_loader_service.dart';
-import 'screens/settings/services/notification_service.dart';
+import 'package:expiryclock/shared/services/prompt_loader_service.dart';
+import 'package:expiryclock/screens/settings/services/notification_service.dart';
+import 'package:expiryclock/screens/settings/services/notification_sync_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // 카메라 권한과 무관하게 기존 물품의 알림 예약을 보충합니다.
+  await HiveInitializer.init();
+  late final NotificationSyncService notificationSync;
+  final itemRepository = HiveItemRepository(
+    onChanged: () => notificationSync.sync(),
+  );
+  await itemRepository.init();
+  await NotificationService.initialize();
+  notificationSync = NotificationSyncService(itemRepository: itemRepository);
+  await notificationSync.start();
 
   // 카메라 권한 확인 및 요청
   final cameraStatus = await Permission.camera.status;
@@ -40,16 +52,6 @@ Future<void> main() async {
 
   // 권한이 승인된 경우에만 카메라 초기화
   final cameras = await availableCameras();
-
-  // Hive DB 초기화
-  await HiveInitializer.init();
-
-  // 아이템 DB Repo 초기화
-  final itemRepository = HiveItemRepository();
-  await itemRepository.init();
-
-  // 알림 서비스 초기화
-  await NotificationService.initialize();
 
   // AI 클라이언트 및 프롬프트 초기화
   // 프롬프트는 앱 시작 시 메모리에 로드
