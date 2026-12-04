@@ -96,6 +96,11 @@ class CameraShootService {
       if (analysisResult != null && !analysisResult.isEmpty) {
         itemName = analysisResult.item;
         itemCategory = analysisResult.category;
+        if (itemName.trim().isEmpty) {
+          itemName = itemCategory.trim().isNotEmpty
+              ? itemCategory
+              : AnalysisDefaults.defaultItemName;
+        }
 
         // 만료기한 파싱 시도
         final parsedDate = analysisResult.parseExpiryDate();
