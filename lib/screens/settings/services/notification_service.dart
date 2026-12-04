@@ -3,6 +3,7 @@ import 'package:expiryclock/core/models/expiry_item.dart';
 import 'package:expiryclock/screens/settings/services/expiry_notification_planner.dart';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest.dart' as tz;
 
@@ -24,10 +25,13 @@ class NotificationService {
   static Future<void> initialize() async {
     if (_initialized) return;
 
-    // 타임존 데이터 초기화
-    // TODO: 현재 국내 시간으로 고정되어있는 부분을 추후 동적으로 변경할 것 인지 확인.
     tz.initializeTimeZones();
-    tz.setLocalLocation(tz.getLocation('Asia/Seoul'));
+    try {
+      await _refreshLocalTimezone();
+    } catch (error) {
+      // 조회 실패가 앱 시작을 막지 않게 하고, 예약 전에는 반드시 다시 확인합니다.
+      debugPrint('초기 시간대 조회 실패: $error');
+    }
 
     // Android 설정
     const androidSettings = AndroidInitializationSettings(
@@ -61,6 +65,11 @@ class NotificationService {
         ?.requestNotificationsPermission();
 
     _initialized = true;
+  }
+
+  static Future<void> _refreshLocalTimezone() async {
+    final name = await FlutterTimezone.getLocalTimezone();
+    tz.setLocalLocation(tz.getLocation(name));
   }
 
   /// 만료기한 알림 스케줄링
@@ -194,6 +203,10 @@ class NotificationService {
     if (!_initialized) {
       await initialize();
     }
+
+    // 여행이나 시스템 설정 변경 뒤에도 새 현지 시각으로 예약합니다.
+    // 조회 실패 시 기존 예약을 잃지 않도록 취소보다 먼저 확인합니다.
+    if (isEnabled) await _refreshLocalTimezone();
 
     // 모든 알림 취소
     await cancelAll();

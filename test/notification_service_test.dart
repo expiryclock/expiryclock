@@ -12,6 +12,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   const channel = MethodChannel('dexterous.com/flutter/local_notifications');
+  const timezoneChannel = MethodChannel('flutter_timezone');
+  var deviceTimezone = 'Asia/Seoul';
   final calls = <MethodCall>[];
   var exactAlarmsAllowed = true;
   var failNextSchedule = false;
@@ -19,7 +21,13 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
-  setUp(() {
+  setUp(() async {
+    NotificationService.resetForTesting();
+    deviceTimezone = 'Asia/Seoul';
+    messenger.setMockMethodCallHandler(timezoneChannel, (call) async {
+      expect(call.method, 'getLocalTimezone');
+      return deviceTimezone;
+    });
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     AndroidFlutterLocalNotificationsPlugin.registerWith();
     calls.clear();
@@ -51,10 +59,13 @@ void main() {
           );
       }
     });
+    await NotificationService.initialize();
+    calls.clear();
   });
 
   tearDown(() {
     messenger.setMockMethodCallHandler(channel, null);
+    messenger.setMockMethodCallHandler(timezoneChannel, null);
     debugDefaultTargetPlatformOverride = null;
   });
 
@@ -128,12 +139,12 @@ void main() {
     expectCancelledWithoutScheduling(name);
   });
 
-  ExpiryItem expiredItem() => ExpiryItem.fromDateTime(
+  ExpiryItem expiredItem({DateTime? expiry}) => ExpiryItem.fromDateTime(
     id: 'expired-id',
     images: [],
     name: '만료된 우유',
     category: '',
-    expiryDate: DateTime(2000, 1, 1),
+    expiryDate: expiry ?? DateTime(2000, 1, 1),
     registeredAt: DateTime(2000, 1, 1),
     notifyBeforeDays: 0,
     memo: '',
@@ -148,6 +159,89 @@ void main() {
         notifyExpiredItems: expired,
         expiredReminderIntervalDays: 3,
       );
+
+  test('초기화할 때 기기 시간대를 적용한다', () async {
+    NotificationService.resetForTesting();
+    deviceTimezone = 'America/New_York';
+    await NotificationService.initialize();
+    expect(tz.local.name, 'America/New_York');
+  });
+
+  for (final invalidTimezone in [null, 'Unknown/Timezone']) {
+    test('초기 시간대 조회 실패가 앱 초기화와 알림 끄기를 막지 않는다: $invalidTimezone', () async {
+      NotificationService.resetForTesting();
+      messenger.setMockMethodCallHandler(timezoneChannel, (call) async {
+        if (invalidTimezone == null) {
+          throw PlatformException(code: 'timezone_unavailable');
+        }
+        return invalidTimezone;
+      });
+      calls.clear();
+      await NotificationService.initialize();
+      expect(calls.any((call) => call.method == 'initialize'), isTrue);
+      expect(calls.any((call) => call.method == 'cancelAll'), isFalse);
+      await reschedule(enabled: false);
+      expect(calls.last.method, 'cancelAll');
+    });
+  }
+
+  test('기기 시간대가 바뀌면 사전 및 반복 알림을 새 현지 시각으로 재예약한다', () async {
+    final item = expiredItem(expiry: DateTime(2100, 1, 2));
+    Future<void> scheduleItem() => NotificationService.rescheduleAll(
+      items: [item],
+      notificationHour: 9,
+      notificationMinute: 15,
+      isEnabled: true,
+      notifyExpiredItems: true,
+    );
+
+    await scheduleItem();
+    var scheduled = calls.where((call) => call.method == 'zonedSchedule');
+    expect(scheduled, hasLength(60));
+    expect(
+      scheduled.every(
+        (call) => (call.arguments as Map)['timeZoneName'] == 'Asia/Seoul',
+      ),
+      isTrue,
+    );
+
+    deviceTimezone = 'America/New_York';
+    calls.clear();
+    await scheduleItem();
+    expect(calls.first.method, 'cancelAll');
+    scheduled = calls.where((call) => call.method == 'zonedSchedule');
+    expect(scheduled, hasLength(60));
+    for (final call in scheduled) {
+      final arguments = call.arguments as Map;
+      expect(arguments['timeZoneName'], 'America/New_York');
+      final date = tz.TZDateTime.from(
+        DateTime.parse(arguments['scheduledDateTimeISO8601'] as String),
+        tz.getLocation('America/New_York'),
+      );
+      expect(date.hour, 9);
+      expect(date.minute, 15);
+    }
+    final first = scheduled.first.arguments as Map;
+    final date = tz.TZDateTime.from(
+      DateTime.parse(first['scheduledDateTimeISO8601'] as String),
+      tz.getLocation('America/New_York'),
+    );
+    expect(date.year, 2100);
+    expect(date.month, 1);
+    expect(date.day, 2);
+    expect(first['title'], '만료기한 알림');
+  });
+
+  test('기기 시간대 조회 실패 시 기존 알림 예약을 취소하지 않는다', () async {
+    messenger.setMockMethodCallHandler(timezoneChannel, (call) async {
+      throw PlatformException(code: 'timezone_unavailable');
+    });
+    await expectLater(reschedule(), throwsA(isA<PlatformException>()));
+    expect(calls, isEmpty);
+    // 알림 끄기는 시간대를 조회하지 않아도 기존 예약을 취소할 수 있습니다.
+    await reschedule(enabled: false);
+    expect(calls.single.method, 'cancelAll');
+  });
 
   test('만료 후 알림은 전체 취소 후 고유 ID와 선택한 시각 및 3일 주기로 예약한다', () async {
     await reschedule();

@@ -34,6 +34,7 @@ class EmptyItemRepository implements ItemRepository {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('dexterous.com/flutter/local_notifications');
+  const timezoneChannel = MethodChannel('flutter_timezone');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late Directory directory;
@@ -54,6 +55,10 @@ void main() {
     failScheduling = false;
     rescheduleStarted = null;
     AndroidFlutterLocalNotificationsPlugin.registerWith();
+    messenger.setMockMethodCallHandler(timezoneChannel, (call) async {
+      expect(call.method, 'getLocalTimezone');
+      return 'Asia/Seoul';
+    });
     messenger.setMockMethodCallHandler(channel, (call) async {
       switch (call.method) {
         case 'initialize':
@@ -83,6 +88,7 @@ void main() {
 
   tearDown(() async {
     messenger.setMockMethodCallHandler(channel, null);
+    messenger.setMockMethodCallHandler(timezoneChannel, null);
     itemRepository.version.dispose();
     await directory.delete(recursive: true);
   });

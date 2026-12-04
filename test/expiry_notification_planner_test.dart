@@ -29,11 +29,13 @@ void main() {
     int interval = 1,
     bool enabled = true,
     int limit = 60,
+    int hour = 18,
+    int minute = 25,
   }) => ExpiryNotificationPlanner.plan(
     items: items,
     now: now ?? tz.TZDateTime(seoul, 2026, 12, 4, 12),
-    notificationHour: 18,
-    notificationMinute: 25,
+    notificationHour: hour,
+    notificationMinute: minute,
     notifyExpiredItems: enabled,
     expiredReminderIntervalDays: interval,
     limit: limit,
@@ -134,6 +136,38 @@ void main() {
       item('만료품', DateTime(2026, 12, 1), daysBefore: -1),
     ], interval: 0);
     expect(notifications[1].date.difference(notifications[0].date).inDays, 1);
+  });
+
+  test('서머타임에 없는 02:30은 그날만 보정하고 다음 날은 설정 시각을 유지한다', () {
+    final newYork = tz.getLocation('America/New_York');
+    final notifications = plan(
+      [item('DST', DateTime(2026, 3, 6))],
+      now: tz.TZDateTime(newYork, 2026, 3, 7),
+      hour: 2,
+      minute: 30,
+      limit: 3,
+    );
+    expect(notifications[0].date, tz.TZDateTime(newYork, 2026, 3, 7, 2, 30));
+    expect(notifications[1].date, tz.TZDateTime(newYork, 2026, 3, 8, 3, 30));
+    expect(notifications[2].date, tz.TZDateTime(newYork, 2026, 3, 9, 2, 30));
+  });
+
+  test('첫 반복일이 서머타임 공백이어도 앱 복귀 후 설정 시각으로 보충한다', () {
+    final newYork = tz.getLocation('America/New_York');
+    for (final now in [
+      tz.TZDateTime(newYork, 2026, 3, 8, 4),
+      tz.TZDateTime(newYork, 2026, 3, 9, 1),
+    ]) {
+      final notifications = plan(
+        [item('DST', DateTime(2026, 3, 7))],
+        now: now,
+        hour: 2,
+        minute: 30,
+        limit: 2,
+      );
+      expect(notifications[0].date, tz.TZDateTime(newYork, 2026, 3, 9, 2, 30));
+      expect(notifications[1].date, tz.TZDateTime(newYork, 2026, 3, 10, 2, 30));
+    }
   });
 
   test('윤년과 서머타임에도 설정한 현지 시각을 유지한다', () {

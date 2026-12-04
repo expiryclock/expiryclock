@@ -34,6 +34,15 @@ class ExpiryNotificationPlanner {
     final interval = supportedIntervals.contains(expiredReminderIntervalDays)
         ? expiredReminderIntervalDays
         : 1;
+    // DST로 존재하지 않는 시각이 보정되어도 다음 날짜에는 설정 시각으로 복귀합니다.
+    tz.TZDateTime addDays(tz.TZDateTime date, int days) => tz.TZDateTime(
+      date.location,
+      date.year,
+      date.month,
+      date.day + days,
+      notificationHour,
+      notificationMinute,
+    );
     final upcoming = <({ExpiryItem item, tz.TZDateTime date})>[];
     final expired = <({ExpiryItem item, tz.TZDateTime date})>[];
 
@@ -67,9 +76,9 @@ class ExpiryNotificationPlanner {
         now.day,
       ).difference(DateTime.utc(next.year, next.month, next.day)).inDays;
       if (elapsedDays > 0) {
-        next = _addDays(next, (elapsedDays ~/ interval) * interval);
+        next = addDays(next, (elapsedDays ~/ interval) * interval);
       }
-      if (!next.isAfter(now)) next = _addDays(next, interval);
+      if (!next.isAfter(now)) next = addDays(next, interval);
       expired.add((item: item, date: next));
     }
 
@@ -118,7 +127,7 @@ class ExpiryNotificationPlanner {
           due.add(reminder.item);
           expired[i] = (
             item: reminder.item,
-            date: _addDays(reminder.date, interval),
+            date: addDays(reminder.date, interval),
           );
         }
       }
@@ -149,13 +158,4 @@ class ExpiryNotificationPlanner {
     final names = items.take(3).map((item) => item.name).join(', ');
     return items.length > 3 ? '$names 외 ${items.length - 3}개' : names;
   }
-
-  static tz.TZDateTime _addDays(tz.TZDateTime date, int days) => tz.TZDateTime(
-    date.location,
-    date.year,
-    date.month,
-    date.day + days,
-    date.hour,
-    date.minute,
-  );
 }
