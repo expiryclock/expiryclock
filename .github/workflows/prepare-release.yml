@@ -1,0 +1,115 @@
+name: Release APK 요청
+run-name: APK 배포 준비
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "앱 버전 (비우면 최근 정식 버전의 마지막 숫자 +1)"
+        required: false
+        type: string
+      build_number:
+        description: "Android 빌드 번호 (비우면 이전 배포의 최대 번호 +1)"
+        required: false
+        type: string
+      commit:
+        description: "대상 커밋 전체 SHA (비우면 실행 시점 main)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: write
+
+# 다음 자동 요청은 앞선 실제 배포가 끝난 뒤 번호를 계산합니다.
+# 실제 빌드의 expiryclock-release 그룹과 분리해 서로 기다리지 않도록 합니다.
+concurrency:
+  group: expiryclock-release-request
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: release-tooling
+    steps:
+      - name: Checkout release tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          path: release-tooling
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Test release tooling
+        run: node --test scripts/prepare-release.test.mjs scripts/dispatch-release.test.mjs
+
+      - name: Read release history
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const releases = await github.paginate(github.rest.repos.listReleases, { ...context.repo, per_page: 100 });
+            const fs = require('node:fs');
+            const path = require('node:path');
+            fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'expiryclock-releases.json'), JSON.stringify(releases));
+
+      - name: Resolve release source and version
+        id: target
+        run: node scripts/prepare-release.mjs
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_BUILD_NUMBER: ${{ inputs.build_number }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+          RELEASE_HISTORY_FILE: ${{ runner.temp }}/expiryclock-releases.json
+
+      - name: Start Release v${{ steps.target.outputs.version }} (Android ${{ steps.target.outputs.build_number }})
+        id: dispatch
+        uses: actions/github-script@v7
+        env:
+          RELEASE_VERSION: ${{ steps.target.outputs.version }}
+          RELEASE_BUILD_NUMBER: ${{ steps.target.outputs.build_number }}
+          RELEASE_SHA: ${{ steps.target.outputs.sha }}
+        with:
+          script: |
+            const { pathToFileURL } = require('node:url');
+            const path = require('node:path');
+            const helper = await import(pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'release-tooling/scripts/dispatch-release.mjs')).href);
+            await helper.dispatchRelease({
+              github, core, repo: context.repo,
+              version: process.env.RELEASE_VERSION,
+              buildNumber: process.env.RELEASE_BUILD_NUMBER,
+              sha: process.env.RELEASE_SHA,
+            });
+
+      - name: Wait for actual release
+        uses: actions/github-script@v7
+        env:
+          RELEASE_RUN_ID: ${{ steps.dispatch.outputs.run_id }}
+        with:
+          retries: 3
+          script: |
+            const { pathToFileURL } = require('node:url');
+            const path = require('node:path');
+            const helper = await import(pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'release-tooling/scripts/dispatch-release.mjs')).href);
+            await helper.waitForRelease({ github, repo: context.repo, runId: process.env.RELEASE_RUN_ID });
+            await core.summary.addRaw('\n실제 APK 배포가 완료되었습니다.\n').write();
+
+      - name: Cancel unfinished release if the request stops
+        if: ${{ always() && (failure() || cancelled()) && steps.dispatch.outputs.run_id != '' }}
+        uses: actions/github-script@v7
+        env:
+          RELEASE_RUN_ID: ${{ steps.dispatch.outputs.run_id }}
+        with:
+          script: |
+            const { pathToFileURL } = require('node:url');
+            const path = require('node:path');
+            const helper = await import(pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'release-tooling/scripts/dispatch-release.mjs')).href);
+            await helper.cancelReleaseIfRunning({ github, repo: context.repo, runId: process.env.RELEASE_RUN_ID });

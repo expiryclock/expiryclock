@@ -1,6 +1,6 @@
 # Android APK 릴리스
 
-[Release APK Actions](https://github.com/expiryclock/expiryclock/actions/workflows/release.yml)에서 수동으로 실행합니다. OpenGem처럼 배포 도구와 앱 소스를 별도로 체크아웃하고, 지정한 소스를 빌드해 파일 검증이 끝난 뒤 GitHub Release를 공개합니다.
+[Release APK 요청](https://github.com/expiryclock/expiryclock/actions/workflows/prepare-release.yml)에서 수동으로 실행합니다. OpenGem처럼 배포 도구와 앱 소스를 별도로 체크아웃하고, 지정한 소스를 빌드해 파일 검증이 끝난 뒤 GitHub Release를 공개합니다.
 
 ## 최초 설정
 
@@ -20,7 +20,7 @@ workflow는 runner에서만 키와 `android/key.properties`를 복원하며, 성
 ## 배포 실행
 
 1. 배포할 변경을 `main`에 반영합니다.
-2. **Actions → Release APK → Run workflow**를 열고 브랜치는 `main`을 선택합니다.
+2. **Actions → Release APK 요청 → Run workflow**를 열고 브랜치는 `main`을 선택합니다.
 3. 그대로 실행하면 다음 앱 버전과 Android 빌드 번호를 자동으로 정합니다. 원하는 값만 직접 입력할 수도 있습니다.
 
 | 입력 | 예시 | 비웠을 때 | 직접 입력할 때 |
@@ -38,6 +38,10 @@ workflow는 runner에서만 키와 `android/key.properties`를 복원하며, 성
 | 빈 값 | 빈 값 | `1.0.2`, 빌드 `4` |
 | `1.1.0` | 빈 값 | `1.1.0`, 빌드 `4` |
 | 빈 값 | `10` | `1.0.2`, 빌드 `10` |
+
+요청은 먼저 버전과 소스 SHA를 확정한 뒤 **Release APK**를 자동으로 실행합니다. 실제 배포 실행 제목에는 `Release v1.0.2 (Android 4)`처럼 확정된 버전이 표시됩니다. 목록에는 `APK 배포 준비`와 실제 배포가 따로 나타나며, 준비 실행의 Summary에서 실제 배포 링크를 열 수 있습니다. 준비 실행은 실제 배포가 끝날 때까지 기다리고, 다음 자동 요청은 완료된 릴리스 이력으로 번호를 계산합니다. 준비 실행을 취소하면 진행 중인 실제 배포도 취소합니다.
+
+버전과 빌드 번호를 모두 알고 있다면 **Release APK**를 직접 실행할 수도 있습니다. 이 경우 두 입력이 필수입니다.
 
 앱 버전과 빌드 번호는 Flutter 빌드 인자로 주입합니다. `pubspec.yaml`이나 main에 자동 버전 커밋을 만들지 않습니다. 선택한 과거 커밋도 현재 배포 도구를 사용하지만, 해당 소스의 테스트와 빌드가 통과해야 합니다.
 

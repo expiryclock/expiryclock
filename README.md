@@ -193,7 +193,7 @@ flutter test test/chatgpt_auth_test.dart test/chatgpt_client_test.dart test/chat
 
 ## GitHub APK 배포
 
-GitHub Actions의 **Release APK → Run workflow**에서 그대로 실행하면 앱 버전과 Android 빌드 번호를 자동으로 올려 서명된 APK를 GitHub Release에 게시합니다. 앱 버전은 공개된 정식 릴리스의 가장 큰 버전에서 patch를 1 올리고, 빌드 번호는 공개 릴리스의 가장 큰 Android versionCode에 1을 더합니다. 릴리스 이력이 없으면 `pubspec.yaml` 값을 그대로 사용합니다.
+GitHub Actions의 **Release APK 요청 → Run workflow**에서 그대로 실행하면 앱 버전과 Android 빌드 번호를 자동으로 올려 서명된 APK를 GitHub Release에 게시합니다. 앱 버전은 공개된 정식 릴리스의 가장 큰 버전에서 patch를 1 올리고, 빌드 번호는 공개 릴리스의 가장 큰 Android versionCode에 1을 더합니다. 릴리스 이력이 없으면 `pubspec.yaml` 값을 그대로 사용합니다.
 
 두 입력은 각각 선택 사항이므로 원하는 값만 직접 지정할 수도 있습니다. 실패한 초안을 재시도할 때는 기존 실행의 버전·빌드 번호·소스 SHA를 직접 입력합니다.
 
