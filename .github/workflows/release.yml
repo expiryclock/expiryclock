@@ -1,16 +1,16 @@
 name: Release APK
-run-name: Release v${{ inputs.version }} (Android ${{ inputs.build_number }})
+run-name: Release ${{ inputs.version && format('v{0}', inputs.version) || '자동 버전' }} (Android ${{ inputs.build_number || '자동 증가' }})
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "앱 버전 (예: 1.0.1)"
-        required: true
+        description: "앱 버전 (비우면 최근 정식 버전의 마지막 숫자 +1)"
+        required: false
         type: string
       build_number:
-        description: "Android 빌드 번호: 기존 설치보다 큰 정수 (예: 2)"
-        required: true
+        description: "Android 빌드 번호 (비우면 이전 배포의 최대 번호 +1)"
+        required: false
         type: string
       commit:
         description: "대상 커밋 전체 SHA (비우면 실행 시점 main)"
@@ -53,6 +53,15 @@ jobs:
         working-directory: release-tooling
         run: node --test scripts/prepare-release.test.mjs
 
+      - name: Read release history
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const releases = await github.paginate(github.rest.repos.listReleases, { ...context.repo, per_page: 100 });
+            const fs = require('node:fs');
+            const path = require('node:path');
+            fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'expiryclock-releases.json'), JSON.stringify(releases));
+
       - name: Resolve release source and version
         id: target
         working-directory: release-tooling
@@ -61,6 +70,7 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_BUILD_NUMBER: ${{ inputs.build_number }}
           RELEASE_COMMIT: ${{ inputs.commit }}
+          RELEASE_HISTORY_FILE: ${{ runner.temp }}/expiryclock-releases.json
 
       - name: Use validated release inputs
         working-directory: release-tooling
@@ -69,6 +79,7 @@ jobs:
           BUILD_NUMBER: ${{ steps.target.outputs.build_number }}
         run: |
           printf 'RELEASE_VERSION=%s\nRELEASE_BUILD_NUMBER=%s\n' "$VERSION" "$BUILD_NUMBER" >> "$GITHUB_ENV"
+          printf '### 배포 버전\n\n- 앱 버전: %s\n- Android 빌드 번호: %s\n' "$VERSION" "$BUILD_NUMBER" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check for an existing release
         uses: actions/github-script@v7
@@ -79,10 +90,11 @@ jobs:
           script: |
             const releases = await github.paginate(github.rest.repos.listReleases, { ...context.repo, per_page: 100 });
             const release = releases.find(r => r.tag_name === process.env.RELEASE_TAG);
-            const publishedBuildNumbers = releases.filter(r => !r.draft).map(r => Number(/^Android versionCode: (\d+)$/m.exec(r.body ?? '')?.[1] ?? 0));
-            if (Number(process.env.RELEASE_BUILD_NUMBER) <= Math.max(0, ...publishedBuildNumbers)) {
-              throw new Error('이전에 공개한 릴리스보다 큰 Android 빌드 번호를 입력하세요.');
-            }
+            const { pathToFileURL } = require('node:url');
+            const path = require('node:path');
+            const helperUrl = pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'release-tooling/scripts/prepare-release.mjs'));
+            const { resolveReleaseInputs } = await import(helperUrl.href);
+            resolveReleaseInputs({ version: process.env.RELEASE_VERSION, buildNumber: process.env.RELEASE_BUILD_NUMBER }, releases);
             if (release && !release.draft) {
               throw new Error('이미 공개한 버전입니다. 새 버전과 빌드 번호를 입력하세요.');
             }

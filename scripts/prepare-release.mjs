@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -32,6 +32,112 @@ export function validateCommit(value) {
   return sha;
 }
 
+function publishedReleases(releases) {
+  requireCondition(Array.isArray(releases), '릴리스 이력은 GitHub 릴리스 배열이어야 합니다.');
+  requireCondition(
+    releases.every((release) => release && typeof release === 'object' && !Array.isArray(release)),
+    '릴리스 이력에 올바르지 않은 항목이 있습니다.',
+  );
+  return releases.filter((release) => !release.draft);
+}
+
+function stableVersions(releases) {
+  return releases.filter((release) => !release.prerelease).flatMap((release) => {
+    if (typeof release.tag_name !== 'string') return [];
+    try {
+      return [validateVersion(release.tag_name.replace(/^v/, ''))];
+    } catch {
+      return [];
+    }
+  });
+}
+
+function compareVersions(left, right) {
+  const a = left.split('.').map(Number);
+  const b = right.split('.').map(Number);
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+}
+
+function buildHistory(releases) {
+  let maximum = 0;
+  let incomplete = false;
+  for (const release of releases) {
+    const body = typeof release.body === 'string' ? release.body : '';
+    const matches = [...body.matchAll(/^Android versionCode: ([^\r\n]*)\r?$/gm)];
+    const numbers = matches.flatMap((match) => {
+      try {
+        return [Number(validateBuildNumber(match[1]))];
+      } catch {
+        return [];
+      }
+    });
+    // 누락·오류·중복 메타데이터는 자동 증가를 막고, 확인 가능한 번호는 수동 입력에도 적용합니다.
+    if (matches.length !== 1 || numbers.length !== 1) incomplete = true;
+    for (const number of numbers) maximum = Math.max(maximum, number);
+  }
+  return { maximum, incomplete };
+}
+
+function parseFallbackVersion(value) {
+  const parts = typeof value === 'string' ? value.trim().split('+') : [];
+  requireCondition(parts.length === 2, 'pubspec.yaml의 version은 1.0.0+1 형식이어야 합니다.');
+  return { version: validateVersion(parts[0]), build_number: validateBuildNumber(parts[1]) };
+}
+
+export function resolveReleaseInputs({ version, buildNumber }, releases, fallbackVersion) {
+  const published = publishedReleases(releases);
+  const versions = stableVersions(published).sort(compareVersions);
+  const history = buildHistory(published);
+  let resolvedVersion = version?.trim();
+  let resolvedBuildNumber = buildNumber?.trim();
+  let fallback;
+  const getFallback = () => (fallback ??= parseFallbackVersion(fallbackVersion));
+
+  if (!resolvedVersion) {
+    if (versions.length) {
+      const parts = versions.at(-1).split('.').map(Number);
+      parts[2] += 1;
+      resolvedVersion = parts.join('.');
+    } else {
+      resolvedVersion = getFallback().version;
+    }
+  }
+  if (!resolvedBuildNumber) {
+    requireCondition(
+      !history.incomplete,
+      '공개 릴리스의 Android versionCode가 누락되었거나 올바르지 않습니다. 기존 설치보다 큰 빌드 번호를 직접 입력하세요.',
+    );
+    resolvedBuildNumber = published.length ? String(history.maximum + 1) : getFallback().build_number;
+  }
+  resolvedVersion = validateVersion(resolvedVersion);
+  resolvedBuildNumber = validateBuildNumber(resolvedBuildNumber);
+  requireCondition(
+    Number(resolvedBuildNumber) > history.maximum,
+    '이전에 공개한 릴리스보다 큰 Android 빌드 번호를 입력하세요.',
+  );
+  return { version: resolvedVersion, build_number: resolvedBuildNumber };
+}
+
+function readReleaseHistory(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    throw new Error('릴리스 이력 JSON 파일을 읽을 수 없습니다.');
+  }
+}
+
+function readFallbackVersion(cwd) {
+  let contents;
+  try {
+    contents = readFileSync(resolve(cwd, 'pubspec.yaml'), 'utf8');
+  } catch {
+    throw new Error('첫 배포의 기본 버전을 읽을 pubspec.yaml이 없습니다. 버전과 빌드 번호를 직접 입력하세요.');
+  }
+  const version = /^version:[ \t]*(['"]?)([^\s#'"]+)\1[ \t]*(?:#[^\r\n]*)?\r?$/m.exec(contents)?.[2];
+  requireCondition(version, 'pubspec.yaml의 version을 확인할 수 없습니다.');
+  return version;
+}
+
 function git(cwd, ...args) {
   try {
     return execFileSync('git', args, {
@@ -47,8 +153,17 @@ function git(cwd, ...args) {
 export function resolveRelease(env = process.env, cwd = process.cwd()) {
   requireCondition(env.GITHUB_EVENT_NAME === 'workflow_dispatch', '수동 배포에서만 실행할 수 있습니다.');
   requireCondition(env.GITHUB_REF === 'refs/heads/main', 'main의 workflow에서 실행하세요.');
-  const version = validateVersion(env.RELEASE_VERSION);
-  const buildNumber = validateBuildNumber(env.RELEASE_BUILD_NUMBER);
+  const releases = env.RELEASE_HISTORY_FILE?.trim()
+    ? readReleaseHistory(resolve(cwd, env.RELEASE_HISTORY_FILE.trim()))
+    : [];
+  const published = publishedReleases(releases);
+  const needsFallback = (!env.RELEASE_VERSION?.trim() && !stableVersions(published).length) ||
+    (!env.RELEASE_BUILD_NUMBER?.trim() && !published.length);
+  const { version, build_number: buildNumber } = resolveReleaseInputs(
+    { version: env.RELEASE_VERSION, buildNumber: env.RELEASE_BUILD_NUMBER },
+    releases,
+    needsFallback ? readFallbackVersion(cwd) : undefined,
+  );
   const workflowSha = validateCommit(env.GITHUB_SHA);
   const sha = validateCommit(env.RELEASE_COMMIT?.trim() || workflowSha);
   requireCondition(git(cwd, 'rev-parse', 'HEAD') === workflowSha, 'checkout이 실행 시점 main 커밋과 다릅니다.');

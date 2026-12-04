@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import test from 'node:test';
 import {
   resolveRelease,
+  resolveReleaseInputs,
   validateBuildNumber,
   validateCommit,
   validateVersion,
@@ -130,4 +131,119 @@ test('CLI writes validated GitHub outputs and fails without outputs on invalid i
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
   }), (error) => error.status === 1 && /release:/.test(error.stderr));
   assert.equal(readFileSync(output, 'utf8'), '');
+});
+
+
+function release(tag, buildNumber, extra = {}) {
+  return {
+    tag_name: tag,
+    draft: false,
+    prerelease: false,
+    body: 'Source commit: example\nAndroid versionCode: ' + buildNumber + '\n',
+    ...extra,
+  };
+}
+
+test('automatic versions increment the highest numeric stable version, independent of release order', () => {
+  assert.deepEqual(resolveReleaseInputs({}, [
+    release('v1.0.9', 12), release('1.0.2', 4), release('v1.0.8', 9),
+  ]), { version: '1.0.10', build_number: '13' });
+  assert.deepEqual(resolveReleaseInputs({}, [
+    release('v9.99.99', 100), release('10.0.0', 99), release('v2.30.100', 1),
+  ]), { version: '10.0.1', build_number: '101' });
+});
+
+test('drafts are excluded; prereleases affect Android numbering but not stable version selection', () => {
+  const releases = [
+    release('v1.0.9', 7),
+    release('v99.0.0', 1000, { draft: true, body: null }),
+    release('v50.0.0', 8, { prerelease: true }),
+    release('nightly', 9, { prerelease: true }),
+  ];
+  assert.deepEqual(resolveReleaseInputs({}, releases), { version: '1.0.10', build_number: '10' });
+  assert.deepEqual(resolveReleaseInputs({}, [release('v3.0.0', 4, { prerelease: true })], '1.2.0+2'),
+    { version: '1.2.0', build_number: '5' });
+});
+
+test('manual inputs are normalized and can independently override automatic values', () => {
+  const releases = [release('v1.0.9', 10)];
+  assert.deepEqual(resolveReleaseInputs({ version: ' 2.0.0 ' }, releases),
+    { version: '2.0.0', build_number: '11' });
+  assert.deepEqual(resolveReleaseInputs({ buildNumber: ' 20 ' }, releases),
+    { version: '1.0.10', build_number: '20' });
+  assert.deepEqual(resolveReleaseInputs({ version: ' 3.0.0 ', buildNumber: ' 30 ' }, releases, 'invalid'),
+    { version: '3.0.0', build_number: '30' });
+  assert.throws(() => resolveReleaseInputs({ version: 'v2.0.0' }, releases));
+  assert.throws(() => resolveReleaseInputs({ buildNumber: '10' }, releases), /큰 Android/);
+  assert.throws(() => resolveReleaseInputs({ buildNumber: '9' }, releases), /큰 Android/);
+});
+
+test('the first release uses pubspec version and build number without incrementing', () => {
+  assert.deepEqual(resolveReleaseInputs({}, [], '1.2.3+4'), { version: '1.2.3', build_number: '4' });
+  assert.deepEqual(resolveReleaseInputs({ version: '2.0.0' }, [], '1.2.3+4'),
+    { version: '2.0.0', build_number: '4' });
+  assert.deepEqual(resolveReleaseInputs({ buildNumber: '5' }, [], '1.2.3+4'),
+    { version: '1.2.3', build_number: '5' });
+  assert.deepEqual(resolveReleaseInputs({}, [release('v99.0.0', 100, { draft: true })], '1.2.3+4'),
+    { version: '1.2.3', build_number: '4' });
+  for (const fallback of [undefined, '1.0.0', 'v1.0.0+1', '1.0.0+0', '1.0.0+1+2']) {
+    assert.throws(() => resolveReleaseInputs({}, [], fallback));
+  }
+});
+
+test('missing or invalid published build metadata requires manual numbering and preserves known bounds', () => {
+  for (const body of [null, '', 'Android versionCode: invalid\n', 'Android versionCode: 0\n',
+    'Android versionCode: 2100000001\n', 'Android versionCode: 11\nAndroid versionCode: 12\n']) {
+    const releases = [release('v1.0.0', 10), release('v1.0.1', 11, { body })];
+    assert.throws(() => resolveReleaseInputs({}, releases), /빌드 번호를 직접 입력/);
+    assert.deepEqual(resolveReleaseInputs({ buildNumber: '20' }, releases),
+      { version: '1.0.2', build_number: '20' });
+    assert.throws(() => resolveReleaseInputs({ buildNumber: '10' }, releases), /큰 Android/);
+  }
+  const duplicates = [release('v1.0.0', 1, { body: 'Android versionCode: 11\nAndroid versionCode: 12\n' })];
+  assert.throws(() => resolveReleaseInputs({ buildNumber: '12' }, duplicates), /큰 Android/);
+  assert.deepEqual(resolveReleaseInputs({}, [release('v1.0.0', 1, { body: 'Android versionCode: 10\r\n' })]),
+    { version: '1.0.1', build_number: '11' });
+});
+
+test('automatic increments respect version and Android integer limits', () => {
+  assert.deepEqual(resolveReleaseInputs({}, [release('v1.0.0', 2099999999)]),
+    { version: '1.0.1', build_number: '2100000000' });
+  assert.throws(() => resolveReleaseInputs({}, [release('v1.0.0', 2100000000)]), /2100000000/);
+  assert.throws(() => resolveReleaseInputs({}, [release('v1.0.9007199254740991', 1)]), /x.y.z/);
+  assert.throws(() => resolveReleaseInputs({}, {}), /릴리스 배열/);
+  assert.throws(() => resolveReleaseInputs({}, [null]), /올바르지 않은 항목/);
+});
+
+test('CLI uses JSON release history without requiring pubspec and rejects unreadable history', (t) => {
+  const f = fixture(t);
+  const history = join(f.cwd, 'releases.json');
+  writeFileSync(history, JSON.stringify([release('v1.0.9', 12)]), 'utf8');
+  const output = join(f.cwd, 'github-output');
+  const env = {
+    ...process.env, ...f.env, RELEASE_VERSION: '', RELEASE_BUILD_NUMBER: '', RELEASE_COMMIT: '',
+    RELEASE_HISTORY_FILE: history, GITHUB_OUTPUT: output,
+  };
+  const stdout = execFileSync(process.execPath, [helper], {
+    cwd: f.cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  assert.match(stdout, /v1\.0\.10 \(13\)/);
+  assert.equal(readFileSync(output, 'utf8'),
+    'version=1.0.10\nbuild_number=13\ntag=v1.0.10\nsha=' + f.latest + '\n');
+  assert.equal(resolveRelease({ ...env, RELEASE_VERSION: '2.0.0', RELEASE_BUILD_NUMBER: '14' }, f.cwd).version, '2.0.0');
+  assert.throws(() => resolveRelease({ ...env, RELEASE_HISTORY_FILE: 'missing.json' }, f.cwd), /이력 JSON/);
+  writeFileSync(history, '{broken', 'utf8');
+  assert.throws(() => resolveRelease(env, f.cwd), /이력 JSON/);
+});
+
+test('automatic first-release inputs read a quoted pubspec version only when needed', (t) => {
+  const f = fixture(t);
+  const env = { ...f.env, RELEASE_VERSION: '', RELEASE_BUILD_NUMBER: '' };
+  assert.throws(() => resolveRelease(env, f.cwd), /pubspec.yaml/);
+  writeFileSync(join(f.cwd, 'pubspec.yaml'), 'name: fixture\r\nversion: "1.2.3+4" # first release\r\n', 'utf8');
+  assert.deepEqual(resolveRelease(env, f.cwd),
+    { version: '1.2.3', build_number: '4', tag: 'v1.2.3', sha: f.latest });
+  writeFileSync(join(f.cwd, 'pubspec.yaml'), 'version: invalid\n', 'utf8');
+  assert.throws(() => resolveRelease(env, f.cwd), /pubspec.yaml/);
+  assert.equal(resolveRelease(f.env, f.cwd).build_number, '123');
 });
