@@ -9,9 +9,9 @@ import 'package:camera/camera.dart';
 import 'package:expiryclock/core/models/expiry_item.dart';
 import 'package:expiryclock/core/models/value_objects.dart';
 import 'package:expiryclock/core/data/item_repository.dart';
-import 'sections/camera_preview_section.dart';
-import 'sections/bottom_buttons_section.dart';
-import 'services/camera_shoot_service.dart';
+import 'package:expiryclock/screens/camera/sections/camera_preview_section.dart';
+import 'package:expiryclock/screens/camera/sections/bottom_buttons_section.dart';
+import 'package:expiryclock/screens/camera/services/camera_shoot_service.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key, required this.camera});
@@ -26,6 +26,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late CameraController _controller;
   late Future<void> _initFuture;
+  late final ValueNotifier<int> _itemVersion;
   LastCapturedInfo _lastCapturedInfo = const LastCapturedInfo.empty();
   late AnimationController _flashAnimationController;
   late Animation<double> _flashAnimation;
@@ -36,6 +37,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _initializeCamera();
+    _itemVersion = ref.read(itemRepositoryProvider).version;
+    _itemVersion.addListener(_loadLastCapturedImage);
     _loadLastCapturedImage();
 
     // 플래시 애니메이션 컨트롤러 초기화
@@ -52,25 +55,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
   }
 
-  // 앱 시작 시 가장 최근 아이템의 이미지 로드
-  Future<void> _loadLastCapturedImage() async {
+  // 저장소가 바뀔 때 최근 사진과 빈 상태를 함께 갱신합니다.
+  void _loadLastCapturedImage() {
+    if (!mounted) return;
     final items = ref.read(itemRepositoryProvider).getAll();
-    if (items.isEmpty) return;
+    var lastCapturedInfo = const LastCapturedInfo.empty();
 
-    // 가장 최근에 등록된 아이템 찾기
-    final latestItem = items.reduce(
-      (a, b) => a.registeredAt.isAfter(b.registeredAt) ? a : b,
-    );
-
-    // 이미지가 있으면 설정
-    if (latestItem.images.isNotEmpty && mounted) {
-      setState(() {
-        _lastCapturedInfo = LastCapturedInfo(
-          imagePath: latestItem.images.first,
-          itemId: latestItem.id,
-        );
-      });
+    if (items.isNotEmpty) {
+      final latestItem = items.reduce(
+        (a, b) => a.registeredAt.isAfter(b.registeredAt) ? a : b,
+      );
+      lastCapturedInfo = LastCapturedInfo(
+        imagePath: latestItem.images.firstOrNull,
+        itemId: latestItem.id,
+      );
     }
+
+    setState(() {
+      _lastCapturedInfo = lastCapturedInfo;
+    });
   }
 
   // 카메라 초기화 메서드
@@ -100,6 +103,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _itemVersion.removeListener(_loadLastCapturedImage);
     _flashAnimationController.dispose();
     _controller.dispose();
     super.dispose();
@@ -170,18 +174,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     // 촬영된 이미지 처리
     final repository = ref.read(itemRepositoryProvider);
-    final result = await CameraShootService(
+    await CameraShootService(
       repository,
     ).processCapture(file.path, onAnalysisError: _showAnalysisError);
-
-    if (!mounted) return;
-    // 마지막 촬영 이미지 정보 즉시 업데이트 (UI에 바로 반영)
-    setState(() {
-      _lastCapturedInfo = LastCapturedInfo(
-        imagePath: result.imagePath,
-        itemId: result.itemId,
-      );
-    });
   }
 
   void _showAnalysisError(String message) {

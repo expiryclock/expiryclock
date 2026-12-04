@@ -83,6 +83,9 @@ class CameraShootService {
       // 이미지 분석
       final analysisResult = await _analyzeImage(imagePath);
 
+      // 분석을 기다리는 동안 삭제한 항목은 복원하거나 다른 항목에 합치지 않습니다.
+      if (_repository.getById(itemId) == null) return;
+
       // 분석 결과에서 정보 추출
       String itemName = AnalysisDefaults.defaultItemName;
       String itemCategory = AnalysisDefaults.defaultItemCategory;

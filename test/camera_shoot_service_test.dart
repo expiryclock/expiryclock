@@ -97,6 +97,55 @@ void main() {
     },
   );
 
+  for (final hasMatchingItem in [false, true]) {
+    test('successful analysis ignores an item deleted while waiting '
+        '(matching item: $hasMatchingItem)', () async {
+      final repository = MemoryItemRepository();
+      await repository.upsert(temporary());
+      final matchingItem = ExpiryItem.fromDateTime(
+        id: 'existing',
+        images: ['/test/existing.jpg'],
+        name: '우유',
+        category: '유제품',
+        expiryDate: DateTime(2026, 12, 9),
+        registeredAt: registeredAt.subtract(const Duration(days: 1)),
+        notifyBeforeDays: 2,
+        memo: '',
+        quantity: 2,
+      );
+      if (hasMatchingItem) await repository.upsert(matchingItem);
+      final pending = Completer<ImageAnalysisResult?>();
+      final service = CameraShootService(
+        repository,
+        analyzeImage: (_) => pending.future,
+      );
+      final analysis = service.analyzeAndUpdateItem(
+        itemId,
+        imagePath,
+        registeredAt,
+      );
+      await repository.remove(itemId);
+      final revision = repository.version.value;
+      pending.complete(
+        ImageAnalysisResult(
+          item: '우유',
+          category: '유제품',
+          expiryDate: '2026-12-09',
+        ),
+      );
+      await analysis;
+
+      expect(repository.getById(itemId), isNull);
+      expect(repository.version.value, revision);
+      if (hasMatchingItem) {
+        expect(repository.getById(matchingItem.id), same(matchingItem));
+        expect(repository.getById(matchingItem.id)!.quantity, 2);
+      } else {
+        expect(repository.getAll(), isEmpty);
+      }
+    });
+  }
+
   for (final edit in <String, void Function(ExpiryItem)>{
     'name': (item) => item.name = '직접 입력한 우유',
     'memo': (item) => item.memo = '직접 입력한 메모',
