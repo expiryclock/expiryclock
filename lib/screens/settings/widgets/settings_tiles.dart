@@ -105,23 +105,3 @@ class ImportDataTile extends StatelessWidget {
     );
   }
 }
-
-/// 앱 정보 타일
-class AppInfoTile extends StatelessWidget {
-  final VoidCallback onTap;
-
-  const AppInfoTile({
-    required this.onTap,
-    super.key,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      leading: const Icon(Icons.info),
-      title: const Text('앱 정보'),
-      subtitle: const Text('버전 0.0.1'),
-      onTap: onTap,
-    );
-  }
-}

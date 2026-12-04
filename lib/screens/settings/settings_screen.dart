@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:expiryclock/core/data/start_screen_settings_repository.dart';
 import 'package:expiryclock/core/data/item_repository.dart';
 import 'package:expiryclock/screens/settings/widgets/api_key_dialog.dart';
+import 'package:expiryclock/screens/settings/widgets/app_update_tile.dart';
 import 'package:expiryclock/screens/settings/widgets/chatgpt_connection_tile.dart';
 import 'package:expiryclock/screens/settings/widgets/start_screen_dialog.dart';
 import 'package:expiryclock/screens/settings/widgets/settings_tiles.dart';
@@ -81,7 +82,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         allowedExtensions: ['json'],
       );
 
-      if (result == null || result.files.isEmpty) {
+      if (!mounted || result == null || result.files.isEmpty) {
         return; // 사용자가 취소함
       }
 
@@ -252,11 +253,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const Divider(),
           ImportDataTile(onTap: _importData),
           const Divider(),
-          AppInfoTile(
-            onTap: () {
-              // TODO: 앱 정보 표시
-            },
-          ),
+          const AppUpdateTile(),
         ],
       ),
     );
