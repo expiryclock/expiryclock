@@ -14,34 +14,36 @@ class SortOptionsBottomSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Text(
-              '정렬 기준',
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16.0),
+              child: Text(
+                '정렬 기준',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+              ),
             ),
-          ),
-          const Divider(height: 1),
-          ...SortOption.values.map((option) {
-            final isSelected = currentSortOption == option;
-            return ListTile(
-              title: Text(option.displayName),
-              trailing: isSelected
-                  ? const Icon(Icons.check, color: Colors.blue)
-                  : null,
-              selected: isSelected,
-              onTap: () {
-                Navigator.pop(context);
-                onSortOptionSelected(option);
-              },
-            );
-          }),
-        ],
+            const Divider(height: 1),
+            ...SortOption.values.map((option) {
+              final isSelected = currentSortOption == option;
+              return ListTile(
+                title: Text(option.displayName),
+                trailing: isSelected
+                    ? const Icon(Icons.check, color: Colors.blue)
+                    : null,
+                selected: isSelected,
+                onTap: () {
+                  Navigator.pop(context);
+                  onSortOptionSelected(option);
+                },
+              );
+            }),
+          ],
+        ),
       ),
     );
   }

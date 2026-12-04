@@ -72,10 +72,12 @@ class ExpiryItem {
   DateTime get registeredAt =>
       DateTime.fromMillisecondsSinceEpoch(registeredAtMillis);
 
-  int get dDay {
-    final now = DateTime.now();
-    final onlyDateNow = DateTime(now.year, now.month, now.day);
-    final onlyDateExp = DateTime(
+  int get dDay => dDayAt(DateTime.now());
+
+  /// 시각이나 일광 절약 시간에 영향받지 않고 달력 날짜로 남은 일수를 계산합니다.
+  int dDayAt(DateTime now) {
+    final onlyDateNow = DateTime.utc(now.year, now.month, now.day);
+    final onlyDateExp = DateTime.utc(
       expiryDate.year,
       expiryDate.month,
       expiryDate.day,

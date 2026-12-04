@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:expiryclock/core/data/item_repository.dart';
@@ -13,10 +15,13 @@ class ItemListScreen extends ConsumerStatefulWidget {
   ConsumerState<ItemListScreen> createState() => _ItemListScreenState();
 }
 
-class _ItemListScreenState extends ConsumerState<ItemListScreen> {
+class _ItemListScreenState extends ConsumerState<ItemListScreen>
+    with WidgetsBindingObserver {
   late final ItemListService _service;
   late final ValueNotifier<int> _versionNotifier;
   SortOption _currentSortOption = SortOption.expiryDateAsc;
+  bool _showExpiredOnly = false;
+  Timer? _dayChangeTimer;
 
   @override
   void initState() {
@@ -25,15 +30,40 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
     _service = ItemListService(repository);
     _versionNotifier = _service.versionNotifier;
     _versionNotifier.addListener(_refresh);
+    WidgetsBinding.instance.addObserver(this);
+    _scheduleDayChange();
   }
 
   @override
   void dispose() {
+    _dayChangeTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _versionNotifier.removeListener(_refresh);
     super.dispose();
   }
 
   void _refresh() => setState(() {});
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refresh();
+      _scheduleDayChange();
+    } else {
+      _dayChangeTimer?.cancel();
+    }
+  }
+
+  void _scheduleDayChange() {
+    _dayChangeTimer?.cancel();
+    final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    _dayChangeTimer = Timer(tomorrow.difference(now), () {
+      if (!mounted) return;
+      _refresh();
+      _scheduleDayChange();
+    });
+  }
 
   Future<void> _pickImageFromGallery() async {
     try {
@@ -67,7 +97,12 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final items = _service.getAllItems(sortOption: _currentSortOption);
+    final now = DateTime.now();
+    final allItems = _service.getAllItems(sortOption: _currentSortOption);
+    final expiredItems = allItems
+        .where((item) => item.dDayAt(now) < 0)
+        .toList();
+    final items = _showExpiredOnly ? expiredItems : allItems;
     return Scaffold(
       appBar: AppBar(
         title: const Text('아이템 리스트'),
@@ -89,13 +124,51 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
           ),
         ],
       ),
-      body: items.isEmpty
-          ? const Center(child: Text('아직 등록된 아이템이 없어요.'))
-          : ListView.separated(
-              itemCount: items.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
-              itemBuilder: (_, i) => _ItemTile(item: items[i]),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  ChoiceChip(
+                    label: Text('전체 ${allItems.length}'),
+                    selected: !_showExpiredOnly,
+                    onSelected: (_) => setState(() => _showExpiredOnly = false),
+                  ),
+                  ChoiceChip(
+                    label: Text('만료됨 ${expiredItems.length}'),
+                    selected: _showExpiredOnly,
+                    onSelected: (_) => setState(() => _showExpiredOnly = true),
+                  ),
+                ],
+              ),
             ),
+            const Divider(height: 1),
+            Expanded(
+              child: allItems.isEmpty
+                  ? const Center(child: Text('아직 등록된 아이템이 없어요.'))
+                  : items.isEmpty
+                  ? _ExpiredItemsEmptyState(
+                      onShowAll: () => setState(() => _showExpiredOnly = false),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.only(bottom: 88),
+                      itemCount: items.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (_, i) => _ItemTile(
+                        item: items[i],
+                        daysRemaining: items[i].dDayAt(now),
+                      ),
+                    ),
+            ),
+          ],
+        ),
+      ),
       floatingActionButton: FloatingActionButton(
         heroTag: 'settings_button',
         onPressed: () => ItemListService.navigateToSettings(context),
@@ -108,9 +181,52 @@ class _ItemListScreenState extends ConsumerState<ItemListScreen> {
   }
 }
 
+class _ExpiredItemsEmptyState extends StatelessWidget {
+  const _ExpiredItemsEmptyState({required this.onShowAll});
+
+  final VoidCallback onShowAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 88),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.event_available_outlined,
+              size: 48,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              '만료된 아이템이 없어요.',
+              style: theme.textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '오늘이 만료일인 아이템은 아직 포함하지 않아요.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            TextButton(onPressed: onShowAll, child: const Text('전체 아이템 보기')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _ItemTile extends ConsumerWidget {
-  const _ItemTile({required this.item});
+  const _ItemTile({required this.item, required this.daysRemaining});
   final ExpiryItem item;
+  final int daysRemaining;
 
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
     final confirmed = await showDialog<bool>(
@@ -146,7 +262,7 @@ class _ItemTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final d = item.dDay;
+    final d = daysRemaining;
     final dText = d == 0 ? 'D-Day' : (d > 0 ? 'D-$d' : 'D+${-d}');
     return ListTile(
       title: Text(item.name),
